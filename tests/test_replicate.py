@@ -1,6 +1,14 @@
 """Replicate helpers: schema summarizing, output walking, extension picking."""
+import asyncio
+from types import SimpleNamespace
+
+import pytest
+from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp.exceptions import ToolError
+
 from forge_mcp import replicate_api as R
 from forge_mcp.storage import sniff_mime
+from forge_mcp.tools import replicate as tool
 
 
 def test_summarize_inputs_orders_resolves_enums_and_flags_required():
@@ -53,3 +61,61 @@ def test_model_brief():
                          "description": "d" * 300, "run_count": 5, "is_official": True})
     assert row["model"] == "black-forest-labs/flux-schnell"
     assert row["official"] is True and len(row["description"]) == 201
+
+
+class _Harness:
+    """replicate_run through the real FastMCP tool layer, with Replicate itself faked."""
+
+    def __init__(self, monkeypatch):
+        self.uploads, self.inputs, self.resolved = [], [], []
+
+        async def resolve_input(ref, *, cfg, kind):
+            self.resolved.append(ref)
+            return SimpleNamespace(data=ref.encode(), mime="image/png", source="url")
+
+        async def upload_file(client, token, data, filename):
+            self.uploads.append(filename)
+            return f"https://replicate.test/{filename}"
+
+        async def create_prediction(client, token, model, payload, wait=60):
+            self.inputs.append(payload)
+            return {"id": "p1", "status": "succeeded", "output": None}
+
+        async def wait_prediction(client, token, pred, budget_s):
+            return pred
+
+        monkeypatch.setattr(tool.storage, "resolve_input", resolve_input)
+        monkeypatch.setattr(tool.R, "upload_file", upload_file)
+        monkeypatch.setattr(tool.R, "create_prediction", create_prediction)
+        monkeypatch.setattr(tool.R, "wait_prediction", wait_prediction)
+        self.mcp = FastMCP("test")
+        tool.register(self.mcp, SimpleNamespace(
+            cfg=SimpleNamespace(replicate_api_token="t", max_video_mb=1),
+            jobs=None, http=object()))
+
+    def run(self, files):
+        args = {"model": "google/nano-banana-pro", "input": {"prompt": "x"},
+                "project": "Game", "files": files}
+        return asyncio.run(self.mcp.call_tool("replicate_run", args))
+
+
+def test_files_field_takes_a_list_for_models_with_array_inputs(monkeypatch):
+    """nano-banana-pro's image_input is an array: 'list' object has no attribute 'startswith'."""
+    h = _Harness(monkeypatch)
+    h.run({"image_input": ["https://a/one.png", "Game/art/two.png"]})
+    assert h.resolved == ["https://a/one.png", "Game/art/two.png"]
+    assert h.inputs == [{"prompt": "x", "image_input": ["https://replicate.test/one.png",
+                                                        "https://replicate.test/two.png"]}]
+
+
+def test_files_field_with_one_ref_still_injects_a_bare_url(monkeypatch):
+    h = _Harness(monkeypatch)
+    h.run({"image": "Game\\art\\one.png"})
+    assert h.inputs == [{"prompt": "x", "image": "https://replicate.test/one.png"}]
+
+
+def test_files_field_of_the_wrong_shape_is_refused_before_anything_is_billed(monkeypatch):
+    h = _Harness(monkeypatch)
+    with pytest.raises(ToolError, match="files"):
+        h.run({"image": {"url": "https://a/one.png"}})
+    assert h.uploads == [] and h.inputs == []

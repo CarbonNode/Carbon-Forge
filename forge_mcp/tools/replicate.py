@@ -85,16 +85,22 @@ def register(mcp, ctx):
                 "latest_version": version.get("id"),
                 "inputs": R.summarize_inputs(version)}
 
+    async def _upload_ref(ref: str) -> str:
+        resolved = await storage.resolve_input(ref, cfg=cfg, kind="any")
+        fname = ref.replace("\\", "/").rsplit("/", 1)[-1] or "input"
+        return await R.upload_file(ctx.http, _token(), resolved.data, fname)
+
     @mcp.tool()
     async def replicate_run(model: str, input: dict, project: str,
-                            files: dict | None = None, wait_seconds: int = 60,
+                            files: dict[str, str | list[str]] | None = None, wait_seconds: int = 60,
                             subpath: str | None = None, filename: str | None = None) -> dict:
         """Run ANY Replicate model. model: 'owner/name' (latest version) or
         'owner/name:versionhash' (pinned). input: the model's input dict — check
         replicate_model first for the schema (replicate_search to find models).
 
-        files: {input_field: 'https url' or '<Project>/<path>'} — each is uploaded to
-        Replicate and injected into input, for image/audio/video inputs (img2img, upscale,
+        files: {input_field: 'https url' or '<Project>/<path>', or a list of them for a
+        model whose input is an array (image_input, reference_images…)} — each is uploaded
+        to Replicate and injected into input, for image/audio/video inputs (img2img, upscale,
         restore, transcribe…). Outputs: every file the model returns is saved into the
         project workspace (subpath default assets/forge) and returned with url +
         workspace_path; text output (LLMs) comes back as output_text.
@@ -106,9 +112,8 @@ def register(mcp, ctx):
         wait = max(1, min(int(wait_seconds or 60), 300))
         payload = dict(input or {})
         for field, ref in (files or {}).items():
-            resolved = await storage.resolve_input(ref, cfg=cfg, kind="any")
-            fname = str(ref).replace("\\", "/").rsplit("/", 1)[-1] or "input"
-            payload[field] = await R.upload_file(ctx.http, _token(), resolved.data, fname)
+            payload[field] = ([await _upload_ref(r) for r in ref] if isinstance(ref, list)
+                              else await _upload_ref(ref))
 
         pred = await R.create_prediction(ctx.http, _token(), model, payload, wait=wait)
         pred = await R.wait_prediction(ctx.http, _token(), pred, budget_s=wait)
