@@ -82,6 +82,7 @@ Dockerfile.mcp, docker-compose.forge.yml, .env.forge.example
 - **I/O contract:** every tool takes inputs as https URLs or workspace paths `<Project>/<relative path>`; outputs are written BOTH to `\\carbonserver\Workspace\<project>\assets\forge\` (CIFS volume → Conduit project folders) AND a results cache served at `https://forge.carbonrouting.dev/files/<id>/<name>`. CIFS down ⇒ tool still succeeds with `workspace_write_error` + the cache URL.
 - **Auth:** bearer token (`FORGE_TOKEN`) on `/mcp`; `/health` + `/files` open (unguessable ids).
 - **Veo videos** are async: `generate_video` → `job_id`, poll `job_status`. Jobs persist across restarts (in-flight operations resume).
+- **After a restart** a job resumes only through the provider that owns its `operation_name` (`resume_job` in `jobs.py`): Veo and Replicate do. Any other kind with a provider id (`animate-sprite`) fails with a readable status naming that id, and a job with no id yet fails as interrupted. A new kind that stores an id needs a resumer there to survive a deploy.
 - **Generation needs `GEMINI_API_KEY`** in the service `.env`; without it those tools return a readable error and everything else works.
 
 ## Deploy (hosted service)
