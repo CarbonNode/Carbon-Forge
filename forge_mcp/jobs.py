@@ -63,7 +63,7 @@ class JobStore:
 
     def mark_interrupted(self) -> list:
         """Call on startup. Jobs mid-flight without a Google operation are dead;
-        jobs WITH an operation name are returned for the caller to resume polling."""
+        jobs WITH an operation name are returned for resume_job to finish."""
         resumable = []
         with self._lock:
             for job in self._jobs.values():
@@ -77,3 +77,19 @@ class JobStore:
                     job["updated_at"] = _now()
             self._flush()
         return resumable
+
+
+async def resume_job(job: dict, resumers: dict, store: JobStore) -> None:
+    """Finish a job that survived a restart, through the provider that owns its id.
+
+    Every provider keeps its own id in operation_name. Polling Google with a Replicate id gets
+    a 404 that poll_veo treats as transient, so the job would read 'running' forever. A kind with
+    no resumer fails with a readable status, naming the id, since its result is lost here."""
+    try:
+        resume = resumers.get(job.get("kind"))
+        if resume is None:
+            raise RuntimeError(f"interrupted by service restart: a {job.get('kind')} job cannot be "
+                               f"resumed (provider id {job.get('operation_name')}). Run it again.")
+        await resume(job)
+    except Exception as e:  # job boundary: everything becomes a readable failed status
+        store.update(job["id"], status="failed", error=str(e))

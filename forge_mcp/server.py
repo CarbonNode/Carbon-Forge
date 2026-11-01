@@ -13,7 +13,7 @@ from starlette.routing import Route
 
 from forge_mcp import engine, storage
 from forge_mcp.config import load_config
-from forge_mcp.jobs import JobStore
+from forge_mcp.jobs import JobStore, resume_job
 from forge_mcp.characters import CharacterStore; from forge_mcp.prompts import PromptStore
 from forge_mcp.tools import register_all
 
@@ -38,6 +38,7 @@ ctx = types.SimpleNamespace(
     characters=CharacterStore(cfg.results_root), prompts=PromptStore(cfg.results_root),
     http=None,             # created inside lifespan
     poll_and_finish=None,  # set by tools.gen.register
+    resume_replicate=None,  # set by tools.replicate.register
 )
 register_all(mcp, ctx)
 
@@ -78,11 +79,11 @@ async def serve_file(request):
 
 
 async def _resume_job(job: dict):
-    """Resume polling a Veo job that survived a restart; failures become readable status."""
-    try:
-        await ctx.poll_and_finish(job["id"], job["operation_name"])
-    except Exception as e:
-        ctx.jobs.update(job["id"], status="failed", error=str(e))
+    """Finish a job that survived a restart; failures become readable status."""
+    await resume_job(job, {
+        "veo": lambda j: ctx.poll_and_finish(j["id"], j["operation_name"]),
+        "replicate": ctx.resume_replicate,
+    }, ctx.jobs)
 
 
 def build_app():
@@ -100,7 +101,7 @@ def build_app():
                 asyncio.create_task(storage.janitor_loop(cfg)),
                 asyncio.create_task(engine.preload_default_model()),
             ]
-            for job in ctx.jobs.mark_interrupted():  # resume Veo polls that survived restart
+            for job in ctx.jobs.mark_interrupted():  # resume provider polls that survived restart
                 background.append(asyncio.create_task(_resume_job(job)))
             try:
                 yield

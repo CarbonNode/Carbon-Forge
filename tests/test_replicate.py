@@ -7,6 +7,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
 
 from forge_mcp import replicate_api as R
+from forge_mcp.jobs import JobStore
 from forge_mcp.storage import sniff_mime
 from forge_mcp.tools import replicate as tool
 
@@ -119,3 +120,41 @@ def test_files_field_of_the_wrong_shape_is_refused_before_anything_is_billed(mon
     with pytest.raises(ToolError, match="files"):
         h.run({"image": {"url": "https://a/one.png"}})
     assert h.uploads == [] and h.inputs == []
+
+
+def test_interrupted_job_collects_its_prediction_from_replicate_after_a_restart(tmp_path, monkeypatch):
+    """A restart must not lose a paid prediction: job_FahtDA6aw2o polled Google forever."""
+    store = JobStore(str(tmp_path / "jobs.json"))
+    job = store.create(kind="replicate", model="google/nano-banana-pro", prompt="p",
+                       project="Game", subpath="art", filename="robot")
+    store.update(job["id"], operation_name="pred-1")
+    polled, saved = [], []
+
+    async def get_prediction(client, token, pred):
+        polled.append(pred["id"])
+        return {"id": pred["id"], "status": "succeeded", "output": "https://replicate.test/out.png"}
+
+    async def download_output(client, token, url, max_bytes):
+        return b"png"
+
+    async def save_result(data, *, project, subpath, filename, ext, cfg):
+        saved.append((project, subpath, filename, ext))
+        return {"url": "https://forge.test/robot.png"}
+
+    async def no_wait(_):
+        return None
+
+    monkeypatch.setattr(tool.R, "get_prediction", get_prediction)
+    monkeypatch.setattr(tool.R, "download_output", download_output)
+    monkeypatch.setattr(tool.storage, "save_result", save_result)
+    monkeypatch.setattr(tool.asyncio, "sleep", no_wait)
+    ctx = SimpleNamespace(cfg=SimpleNamespace(replicate_api_token="t", max_video_mb=1),
+                          jobs=store, http=object())
+    tool.register(FastMCP("test"), ctx)
+
+    asyncio.run(ctx.resume_replicate(store.get(job["id"])))
+
+    got = store.get(job["id"])
+    assert polled == ["pred-1"]
+    assert saved == [("Game", "art", "robot", "png")]
+    assert got["status"] == "done" and got["results"] == [{"url": "https://forge.test/robot.png"}]

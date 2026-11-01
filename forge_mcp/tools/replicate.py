@@ -62,6 +62,11 @@ def register(mcp, ctx):
         except Exception as e:  # job boundary: everything becomes a readable failed status
             jobs.update(job_id, status="failed", error=str(e))
 
+    async def _resume_replicate(job: dict):
+        await _run_replicate_job(job["id"], {"id": job["operation_name"], "status": "processing"})
+
+    ctx.resume_replicate = _resume_replicate  # server.py uses this to resume jobs on startup
+
     @mcp.tool()
     async def replicate_search(query: str, limit: int = 8) -> dict:
         """Search Replicate's public catalog of thousands of hosted models — image/video/

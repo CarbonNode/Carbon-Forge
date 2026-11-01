@@ -1,4 +1,6 @@
-from forge_mcp.jobs import JobStore
+import asyncio
+
+from forge_mcp.jobs import JobStore, resume_job
 
 
 def test_create_update_get(tmp_path):
@@ -46,3 +48,43 @@ def test_running_count(tmp_path):
 def test_get_unknown(tmp_path):
     store = JobStore(str(tmp_path / "jobs.json"))
     assert store.get("nope") is None
+
+
+def _running(tmp_path, kind):
+    store = JobStore(str(tmp_path / "jobs.json"))
+    job = store.create(kind=kind, model="m", prompt="p", project="P", subpath=None, filename=None)
+    store.update(job["id"], operation_name="provider-id")
+    return store, store.get(job["id"])
+
+
+def test_resume_job_goes_to_the_provider_that_owns_the_id(tmp_path):
+    store, job = _running(tmp_path, "replicate")
+    called = []
+
+    async def replicate(j):
+        called.append(("replicate", j["operation_name"]))
+
+    async def veo(j):
+        called.append(("veo", j["operation_name"]))
+
+    asyncio.run(resume_job(job, {"veo": veo, "replicate": replicate}, store))
+    assert called == [("replicate", "provider-id")]
+    assert store.get(job["id"])["status"] == "running"
+
+
+def test_resume_job_fails_readably_when_the_kind_cannot_resume(tmp_path):
+    store, job = _running(tmp_path, "animate-sprite")
+    asyncio.run(resume_job(job, {}, store))
+    got = store.get(job["id"])
+    assert got["status"] == "failed"
+    assert "animate-sprite" in got["error"] and "provider-id" in got["error"]
+
+
+def test_resume_job_records_a_provider_failure(tmp_path):
+    store, job = _running(tmp_path, "veo")
+
+    async def veo(j):
+        raise ValueError("boom")
+
+    asyncio.run(resume_job(job, {"veo": veo}, store))
+    assert store.get(job["id"])["error"] == "boom"
