@@ -178,6 +178,14 @@ cache truncated by the first crash is re-read forever and the loop is self-susta
 is NOT an option — the build tags `carbon-forge-mcp:latest` in place and the previous image is
 pruned, so always fix forward.
 
+⚠️ **Memory (2026-11-03).** The container is capped at 12g on a shared box; going over it kills Forge
+mid-call, and callers see "forge lost its session while … was in flight". BiRefNet cut-outs are
+the heavy part (~6 GB peak per run). So every ONNX session opens with the CPU memory arena off
+(`processing.session_options`; with it on, BiRefNet Lite held 7.8 GB after one run and 12.4 GB
+after two), only one BiRefNet model stays loaded, and `engine._heavy_gate` runs BiRefNet one call
+at a time. Keep all three when adding a model or a new `InferenceSession`. Covered by
+`tests/test_engine_memory.py`.
+
 **Verify after deploy:** `https://forge.carbonrouting.dev/health` → 200; `python tests/manual_status.py http://192.168.0.197:5125/mcp` (FORGE_TOKEN env) → `workspace_writable: true`, `ffmpeg_available: true`.
 
 ## Audio / TTS (three providers)

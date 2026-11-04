@@ -2,6 +2,7 @@
 hosted MCP service (forge_mcp). No Flask, no HTTP — bytes in, bytes out.
 
 Functions here were extracted verbatim from server.py; do not fork the logic."""
+import gc
 import io
 import os
 import sys
@@ -49,10 +50,39 @@ LAMA_INPUT_SIZE = 512
 lama_session = None
 
 
+def is_heavy_model(model_id) -> bool:
+    """A model whose single run needs several GB of working memory. Measured 2026-11-03 on a
+    1200 px image (rembg 2.0.85, onnxruntime 1.31, CPU): BiRefNet Lite peaks ~6.3 GB above its
+    loaded size and full BiRefNet ~5.5 GB above its 2 GB of weights; U2-Net and IS-Net stay
+    under 0.5 GB. Heavy models run one at a time and only one stays loaded."""
+    return str(model_id).startswith("birefnet")
+
+
+def session_options():
+    """ONNX Runtime options for every session this engine opens.
+
+    The CPU memory arena is off. With it on, a session keeps its largest run's working set for
+    the life of the process and grows again on the next run: BiRefNet Lite held 7.8 GB after one
+    1200 px cut-out and 12.4 GB after the second. That put the hosted container over its memory
+    cap, and the kernel killed Forge in the middle of a remove_background call (2026-11-03).
+    Without the arena, memory goes back to the loaded size after every run."""
+    if not HAS_ONNX:
+        return None
+    opts = ort.SessionOptions()
+    opts.enable_cpu_mem_arena = False
+    return opts
+
+
 def get_session(model_id):
     if model_id not in sessions:
+        if is_heavy_model(model_id):
+            # Drop any other heavy model BEFORE loading this one, so two are never resident.
+            for other in [m for m in sessions if is_heavy_model(m)]:
+                print(f"Unloading model: {other} (one heavy model at a time)", flush=True)
+                del sessions[other]
+            gc.collect()
         print(f"Loading model: {model_id}...", flush=True)
-        sessions[model_id] = new_session(model_id)
+        sessions[model_id] = new_session(model_id, sess_opts=session_options())
         print(f"Model {model_id} ready", flush=True)
     return sessions[model_id]
 
@@ -94,7 +124,7 @@ def get_lama_session():
                     "Download it manually or check the URL."
                 )
         print("Loading LaMa watermark model...", flush=True)
-        lama_session = ort.InferenceSession(LAMA_MODEL_PATH)
+        lama_session = ort.InferenceSession(LAMA_MODEL_PATH, sess_options=session_options())
         print("LaMa model ready", flush=True)
     return lama_session
 

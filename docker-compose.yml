@@ -33,10 +33,13 @@ services:
     # sat at 17.2 GB resident while idle (an unbounded whisper-model cache, fixed in
     # forge_mcp/tools/extract.py) and other projects' containers were OOM-killed during
     # a deploy instead of it. A cap turns "the box falls over" into "forge restarts",
-    # which is the failure we can afford. Generation runs on the GPU boxes, so the
-    # ceiling only has to cover one whisper model plus ffmpeg work.
-    mem_limit: 8g
-    memswap_limit: 8g
+    # which is the failure we can afford. Generation runs on the GPU boxes.
+    # 12g, raised from 8g on 2026-11-03: one BiRefNet cut-out peaks ~6.3 GB on top of
+    # ~1-2 GB of loaded models, so 8g left no room for a whisper model (up to ~1.5 GB),
+    # a light cut-out and ffmpeg alongside it. The ONNX memory arena is now off
+    # (backend/processing.py session_options), so idle use falls back to ~1-2 GB after each run.
+    mem_limit: 12g
+    memswap_limit: 12g
 volumes:
   forge-models:
   forge-results:
