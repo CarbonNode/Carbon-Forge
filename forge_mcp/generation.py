@@ -731,21 +731,49 @@ async def comfy_busy(client, comfy_url, timeout=4.0) -> bool:
 GAMING_UTIL_PCT = 50
 
 
+async def box_presence(client, presence_url, timeout=3.0) -> dict | None:
+    """What a box's own status agent (:11435) says right now, or None when there is no agent
+    configured, it does not answer, or its answer is not JSON."""
+    if not presence_url:
+        return None
+    try:
+        d = (await client.get(presence_url.rstrip("/"), timeout=timeout)).json()
+    except (httpx.HTTPError, ValueError):
+        return None
+    return d if isinstance(d, dict) else None
+
+
+def yield_reason(d: dict | None) -> str | None:
+    """Why a box must be left alone, in words, read from its status agent's own answer; None when
+    it may be used. `present` = a person is on it (the agent names why: `game-mode`, `input`);
+    otherwise GPU util above GAMING_UTIL_PCT = another program is generating (chim on laybackrig).
+    The words finish the sentence "<box> is ...", and say only what the agent reported."""
+    if not d:
+        return None
+    if bool(d.get("present")):
+        why = d.get("reason")
+        if why == "game-mode":
+            return "in game mode"
+        if why == "input":
+            idle = d.get("idle_ms")
+            ago = f" (keyboard or mouse touched {idle / 1000:.0f}s ago)" if isinstance(idle, (int, float)) else ""
+            return f"in use by a person{ago}"
+        return f"in use ({why})" if isinstance(why, str) and why else "in use by a person"
+    u = d.get("util")
+    if isinstance(u, (int, float)) and u >= GAMING_UTIL_PCT:
+        return f"busy (its graphics card is at {u:.0f}% load from other work)"
+    return None
+
+
 async def box_gaming(client, presence_url, timeout=3.0) -> bool:
     """True if the box hosting this ComfyUI is in use and must be yielded — either its presence
     agent says a human is on it (`present`, e.g. gaming on maingamingrig) OR its GPU util is high
     (something like chim is generating on laybackrig, whose :11435 reports util but no `present`).
     Fail-OPEN: unset/unreachable → False (the box's own local guard still protects it)."""
-    if not presence_url:
-        return False
-    try:
-        d = (await client.get(presence_url.rstrip("/"), timeout=timeout)).json()
-        if bool(d.get("present")):
-            return True
-        u = d.get("util")
-        return isinstance(u, (int, float)) and u >= GAMING_UTIL_PCT
-    except (httpx.HTTPError, ValueError):
-        return False
+    return yield_reason(await box_presence(client, presence_url, timeout)) is not None
+
+
+NO_BACKEND_CONFIGURED = "no ComfyUI backend is configured"
 
 
 async def select_comfy(client, backends, require_unets=None, require_checkpoints=None) -> tuple[str | None, str]:
@@ -754,34 +782,65 @@ async def select_comfy(client, backends, require_unets=None, require_checkpoints
     `backends` = ordered list of {url, presence_url, label} (highest priority first).
     `require_unets` / `require_checkpoints` = optional model filenames the box must have (capability
     gate — video unets, or a specific checkpoint — so a job only routes to a box that can run it; a
-    box auto-qualifies once its models are synced). Returns (url, label) or (None, reason)."""
-    elig = await eligible_comfy_backends(client, backends, require_unets, require_checkpoints)
+    box auto-qualifies once its models are synced). Returns (url, label) or (None, reason), where
+    the reason names EVERY box and what was actually found on it ("laybackrig is in game mode and
+    its ComfyUI is not running; maingamingrig is in use by a person"): a caller's error is read by
+    a person deciding whether to wait, so it never guesses between "off", "gaming" and "no model"."""
+    skipped: list[str] = []
+    elig = await eligible_comfy_backends(client, backends, require_unets, require_checkpoints, skipped=skipped)
     for b in elig:
         if not b["busy"]:
             return b["url"], b["label"]
     if elig:
         return elig[0]["url"], elig[0]["label"]
-    return None, "no reachable ComfyUI backend (all unreachable, gaming, or lacking the model)"
+    return None, "; ".join(skipped) or NO_BACKEND_CONFIGURED
 
 
-async def eligible_comfy_backends(client, backends, require_unets=None, require_checkpoints=None):
+async def eligible_comfy_backends(client, backends, require_unets=None, require_checkpoints=None, skipped=None):
     """All usable ComfyUI backends in priority order (reachable, not gamed-on/chim-busy, and
     having the required models), each annotated with `busy` (a job already running). Shared by
-    select_comfy (picks the best one) and the batch fan-out (spreads work across several)."""
+    select_comfy (picks the best one) and the batch fan-out (spreads work across several).
+    `skipped`: an optional list that receives one sentence per box that was passed over, saying
+    what was checked and found. Asking for it costs one extra status read, and only for a box whose
+    ComfyUI did not answer (to tell "in game mode" from "off")."""
     out = []
     for b in backends:
         if not b.get("url"):
             continue
+        label = b.get("label") or b["url"]
+        presence_url = b.get("presence_url", "")
         if not await comfy_reachable(client, b["url"]):
+            if skipped is not None:
+                skipped.append(await _unreachable_reason(client, label, presence_url))
             continue
-        if await box_gaming(client, b.get("presence_url", "")):
+        why = yield_reason(await box_presence(client, presence_url))
+        if why:
+            if skipped is not None:
+                skipped.append(f"{label} is {why}")
             continue
         if require_unets and not await comfy_has_models(client, b["url"], require_unets):
+            if skipped is not None:
+                skipped.append(f"{label} is free but does not have the model this needs ({', '.join(require_unets)})")
             continue
         if require_checkpoints and not await comfy_has_checkpoints(client, b["url"], require_checkpoints):
+            if skipped is not None:
+                skipped.append(f"{label} is free but does not have the checkpoint this needs ({', '.join(require_checkpoints)})")
             continue
         out.append({**b, "busy": await comfy_busy(client, b["url"])})
     return out
+
+
+async def _unreachable_reason(client, label, presence_url) -> str:
+    """One sentence for a box whose ComfyUI did not answer, from its status agent when there is one."""
+    if not presence_url:
+        return f"{label}'s ComfyUI is not answering"
+    d = await box_presence(client, presence_url)
+    if d is None:
+        return f"{label} is not answering at all (off, asleep or off the network)"
+    why = yield_reason(d)
+    if why:
+        return f"{label} is {why} and its ComfyUI is not running"
+    return f"{label} is on and idle but its ComfyUI is not running"
 
 
 async def call_comfy(client, comfy_url, prompt, *, model="pony", negative_prompt=None,

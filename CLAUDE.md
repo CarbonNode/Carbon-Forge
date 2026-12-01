@@ -105,6 +105,17 @@ Dockerfile.mcp, docker-compose.forge.yml, .env.forge.example
 > with forge's OWN backend error (or fail over to maingamingrig) while everything else keeps
 > working. `list_models.installed_checkpoints` is empty while the rig is off — expected.
 >
+> **When no GPU PC is free (2026-12-01):** `select_comfy` returns one sentence per box, read from
+> what was actually checked (`eligible_comfy_backends(..., skipped=[])` in `generation.py`): ComfyUI
+> answering or not, and the box's own status agent on `:11435` (`present` + `reason`: `game-mode`,
+> `input`; or GPU load over 50%). So the error reads "laybackrig is in game mode and its ComfyUI is
+> not running; maingamingrig is in use by a person", never one guess for every case. Keep the
+> `No GPU backend …(<reasons>)` shape: Conduit's Forge card reads the part in brackets.
+> `upscale_image` takes `allow_cloud=true` to run the same 4x Real-ESRGAN on Replicate
+> (`replicate_api.upscale`, `nightmareai/real-esrgan`) when no PC is free. It is opt-in per call
+> because the picture leaves the LAN; a free PC is always used first, and an input over the hosted
+> model's 2,096,704-pixel limit is shrunk to fit and the result says so.
+>
 > **Deploy the orchestrator:** push to `origin/main`, then Conduit's
 > `deploy { project: "carbon-forge", env: "prod", ref: "<pushed commit SHA>" }`.
 > The repo's `deploy.conduit.json` routes through the existing Cortex deployer

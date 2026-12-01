@@ -5,6 +5,7 @@ from io import BytesIO
 from backend.processing import CUTOUT_MODEL, PipelineOptions
 from forge_mcp import engine
 from forge_mcp import generation as g
+from forge_mcp import replicate_api as R
 from forge_mcp import storage
 from forge_mcp import video
 
@@ -501,23 +502,52 @@ def register(mcp, ctx):
 
     @mcp.tool()
     async def upscale_image(image: str, project: str, subpath: str | None = None,
-                            filename: str | None = None) -> dict:
+                            filename: str | None = None, allow_cloud: bool = False) -> dict:
         """Upscale an image ~4x on a local GPU box (ESRGAN) — uncensored, free. image: an https URL or
         a '<Project>/<path>' workspace path. Routes across the pool (skips boxes being gamed-on / running
-        chim) and frees the card after. Great for finishing a fast small gen at high resolution."""
+        chim) and frees the card after. Great for finishing a fast small gen at high resolution.
+
+        When no GPU PC is free the call fails and says what each PC is doing; it works again as soon
+        as one is free. allow_cloud=true runs the same 4x Real-ESRGAN on Replicate in that case instead
+        of failing: the picture leaves the LAN (so not for private or uncensored pictures) and costs a
+        fraction of a cent on the org Replicate account. A free GPU PC is always used first."""
         src = await storage.resolve_input(image, cfg=cfg, kind="image")
         backends = [
             {"url": cfg.comfy_url, "presence_url": cfg.comfy_presence_url, "label": "laybackrig"},
             {"url": cfg.comfy_overflow_url, "presence_url": cfg.comfy_overflow_presence_url, "label": "maingamingrig"},
         ]
         chosen, sel = await g.select_comfy(ctx.http, backends)
-        if not chosen:
-            raise g.GenerationError(f"No GPU backend available to upscale ({sel})")
-        up = await g.call_comfy_upscale(ctx.http, chosen, src.data)
+        note, ext = None, "png"
+        if chosen:
+            up = await g.call_comfy_upscale(ctx.http, chosen, src.data)
+            engine_label = f"esrgan-4x@{sel}"
+        elif not allow_cloud:
+            raise g.GenerationError(
+                f"No GPU backend available to upscale ({sel}). It works again as soon as one of them is "
+                "free. To run it now instead, call upscale_image again with allow_cloud=true: the same 4x "
+                "upscale on Replicate (the picture leaves the LAN; a fraction of a cent).")
+        elif not cfg.replicate_api_token:
+            raise g.GenerationError(
+                f"No GPU backend available to upscale ({sel}), and the cloud route is not set up "
+                "(REPLICATE_API_TOKEN is not configured on the forge service).")
+        else:
+            cloud = await R.upscale(ctx.http, cfg.replicate_api_token, src.data,
+                                    max_bytes=cfg.max_image_mb * 1024 * 1024)
+            up, engine_label = cloud["data"], f"real-esrgan-4x@replicate ({R.UPSCALE_MODEL})"
+            ext = R.ext_for(cloud["url"], up, storage.sniff_mime)
+            if ext == "bin":
+                raise g.GenerationError(f"Cloud upscale on Replicate ({R.UPSCALE_MODEL}) returned a file that is not an image")
+            note = f"Ran on Replicate because no GPU PC was free ({sel})."
+            if cloud.get("resized_to"):
+                w, h = cloud["resized_to"]
+                note += f" The input was first reduced to {w}x{h} to fit the hosted model's size limit."
         res = await storage.save_result(up, project=project, subpath=subpath,
-                                        filename=storage.safe_filename(filename or "upscaled"), ext="png", cfg=cfg)
-        res["engine"] = f"esrgan-4x@{sel}"
-        return {"image": res, "engine": res["engine"]}
+                                        filename=storage.safe_filename(filename or "upscaled"), ext=ext, cfg=cfg)
+        res["engine"] = engine_label
+        out = {"image": res, "engine": engine_label}
+        if note:
+            out["note"] = note
+        return out
 
     @mcp.tool()
     async def edit_local(image: str, instruction: str, project: str, steps: int | None = None,

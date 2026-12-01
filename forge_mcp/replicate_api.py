@@ -207,3 +207,56 @@ async def download_output(client, token, url: str, max_bytes: int) -> bytes:
             f"Replicate output too large: {len(resp.content) // (1024 * 1024)} MB "
             f"(limit {max_bytes // (1024 * 1024)} MB)")
     return resp.content
+
+
+# --- cloud upscale ---------------------------------------------------------------------------
+# Real-ESRGAN on Replicate: the stand-in for the local ESRGAN upscale (tools/gen.py upscale_image
+# with allow_cloud=true) when no GPU PC is free. Same 4x model family; the picture leaves the LAN,
+# so the tool only comes here when the caller asked for it.
+UPSCALE_MODEL = "nightmareai/real-esrgan"
+# The hosted model refuses an input over 2,096,704 pixels ("greater than the max size that fits
+# in GPU memory on this hardware"). An input over this is shrunk to fit before it is uploaded.
+UPSCALE_MAX_INPUT_PX = 2_000_000
+
+
+def fit_for_upscale(data: bytes, max_px: int = UPSCALE_MAX_INPUT_PX) -> tuple[bytes, tuple[int, int] | None]:
+    """An image the hosted model will accept: `data` untouched with None when it already fits,
+    else a PNG shrunk to at most `max_px` pixels (aspect kept) with its new (width, height)."""
+    from io import BytesIO
+
+    from PIL import Image
+    try:
+        img = Image.open(BytesIO(data))
+        w, h = img.size
+    except Exception as e:  # not an image Pillow can read: let the caller say so
+        raise GenerationError(f"Could not read the image to upscale: {e}") from e
+    if w * h <= max_px:
+        return data, None
+    scale = (max_px / (w * h)) ** 0.5
+    nw, nh = max(1, int(w * scale)), max(1, int(h * scale))
+    out = BytesIO()
+    img.convert("RGBA" if img.mode in ("RGBA", "LA", "P") else "RGB").resize((nw, nh), Image.LANCZOS).save(out, format="PNG")
+    return out.getvalue(), (nw, nh)
+
+
+async def upscale(client, token, data: bytes, *, max_bytes: int, budget_s: float = 150) -> dict:
+    """4x-upscale image bytes on Replicate. Returns {data, url, resized_to, predict_time_s}; raises
+    GenerationError naming Replicate, so a failure here is never read as a GPU-PC problem."""
+    data, resized = fit_for_upscale(data)
+    url = await upload_file(client, token, data, "upscale-input.png")
+    pred = await create_prediction(client, token, UPSCALE_MODEL,
+                                   {"image": url, "scale": 4, "face_enhance": False}, wait=60)
+    pred = await wait_prediction(client, token, pred, budget_s)
+    if pred.get("status") != "succeeded":
+        raise GenerationError(
+            f"Cloud upscale on Replicate ({UPSCALE_MODEL}) did not finish: "
+            f"{pred.get('error') or pred.get('status') or 'no status'}")
+    urls = collect_file_urls(pred.get("output"))
+    if not urls:
+        raise GenerationError(f"Cloud upscale on Replicate ({UPSCALE_MODEL}) returned no image")
+    out = {"data": await download_output(client, token, urls[0], max_bytes), "url": urls[0],
+           "resized_to": resized}
+    t = (pred.get("metrics") or {}).get("predict_time")
+    if t:
+        out["predict_time_s"] = round(t, 2)
+    return out

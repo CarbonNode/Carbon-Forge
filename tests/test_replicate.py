@@ -158,3 +158,63 @@ def test_interrupted_job_collects_its_prediction_from_replicate_after_a_restart(
     assert polled == ["pred-1"]
     assert saved == [("Game", "art", "robot", "png")]
     assert got["status"] == "done" and got["results"] == [{"url": "https://forge.test/robot.png"}]
+
+
+# --- cloud upscale: the stand-in when no GPU PC is free ------------------------------------------
+
+def _png(w, h):
+    from io import BytesIO
+
+    from PIL import Image
+    out = BytesIO()
+    Image.new("RGB", (w, h), (10, 120, 200)).save(out, format="PNG")
+    return out.getvalue()
+
+
+def test_fit_for_upscale_leaves_a_fitting_image_alone_and_shrinks_one_over_the_limit():
+    from io import BytesIO
+
+    from PIL import Image
+    small = _png(640, 360)
+    assert R.fit_for_upscale(small) == (small, None)
+    big = _png(2068, 1024)                      # 2,117,632 px: just over the hosted model's limit
+    data, size = R.fit_for_upscale(big)
+    assert size is not None and size[0] * size[1] <= R.UPSCALE_MAX_INPUT_PX
+    assert Image.open(BytesIO(data)).size == size
+    assert abs(size[0] / size[1] - 2068 / 1024) < 0.01      # aspect kept
+    with pytest.raises(R.GenerationError, match="Could not read the image"):
+        R.fit_for_upscale(b"not an image")
+
+
+def test_cloud_upscale_runs_real_esrgan_4x_and_names_replicate_when_it_fails(monkeypatch):
+    seen = {}
+
+    async def upload_file(client, token, data, filename):
+        seen["uploaded"] = len(data)
+        return "https://replicate.test/in.png"
+
+    async def create_prediction(client, token, model, payload, wait=60):
+        seen["model"], seen["input"] = model, payload
+        return {"id": "p1", "status": "processing"}
+
+    async def wait_prediction(client, token, pred, budget_s):
+        return {**pred, "status": seen.get("end", "succeeded"), "error": seen.get("error"),
+                "output": "https://replicate.delivery/x/out.png", "metrics": {"predict_time": 1.234}}
+
+    async def download_output(client, token, url, max_bytes):
+        return b"PNGBYTES"
+
+    monkeypatch.setattr(R, "upload_file", upload_file)
+    monkeypatch.setattr(R, "create_prediction", create_prediction)
+    monkeypatch.setattr(R, "wait_prediction", wait_prediction)
+    monkeypatch.setattr(R, "download_output", download_output)
+
+    out = asyncio.run(R.upscale(object(), "t", _png(64, 64), max_bytes=1 << 20))
+    assert out == {"data": b"PNGBYTES", "url": "https://replicate.delivery/x/out.png",
+                   "resized_to": None, "predict_time_s": 1.23}
+    assert seen["model"] == "nightmareai/real-esrgan"
+    assert seen["input"] == {"image": "https://replicate.test/in.png", "scale": 4, "face_enhance": False}
+
+    seen["end"], seen["error"] = "failed", "CUDA out of memory"
+    with pytest.raises(R.GenerationError, match=r"Replicate \(nightmareai/real-esrgan\) did not finish: CUDA out of memory"):
+        asyncio.run(R.upscale(object(), "t", _png(64, 64), max_bytes=1 << 20))
