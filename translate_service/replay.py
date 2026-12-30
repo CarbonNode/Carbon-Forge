@@ -1,0 +1,49 @@
+"""OmniVoice without Python's share of the work.
+
+A line takes 16 passes over the same 28 layers. On a graphics card each pass is a few milliseconds; launching it from
+Python, inside Docker on Windows, was five times that (0.5 s a line, however short). So each size of input is recorded
+once as a CUDA graph and replayed. The library's own code calls `forward` as before and gets the same numbers.
+"""
+import torch
+
+SIZES = (192, 256, 320, 384, 512, 704)
+
+
+def replay(model):
+    plain, pads, made, pool = model.forward, model.config.audio_mask_id, {}, None
+    model.llm.config.use_cache = False
+
+    def make(size):
+        nonlocal pool
+        dev = model.device
+        ids = torch.full((2, model.config.num_audio_codebook, size), pads, dtype=torch.long, device=dev)
+        audio = torch.zeros((2, size), dtype=torch.bool, device=dev)
+        # Every place may at least see itself: a row with nothing to look at is not a number.
+        see = torch.eye(size, dtype=torch.bool, device=dev).expand(2, 1, size, size).clone()
+        call = lambda: plain(input_ids=ids, audio_mask=audio, attention_mask={"full_attention": see}).logits
+        call(), call()
+        torch.cuda.synchronize()
+        graph = torch.cuda.CUDAGraph()
+        with torch.cuda.graph(graph, pool=pool):
+            out = call()
+        pool = pool or graph.pool()
+        made[size] = (graph, ids, audio, see, out, torch.eye(size, dtype=torch.bool, device=dev))
+
+    def forward(input_ids, audio_mask, attention_mask=None, **more):
+        n = input_ids.size(-1)
+        size = next((s for s in SIZES if s >= n), None)
+        if size is None or input_ids.size(0) != 2 or more:
+            return plain(input_ids=input_ids, audio_mask=audio_mask, attention_mask=attention_mask, **more)
+        if size not in made:
+            make(size)
+        graph, ids, audio, see, out, eye = made[size]
+        ids.fill_(pads); ids[..., :n] = input_ids
+        audio.zero_(); audio[:, :n] = audio_mask
+        see.copy_(eye); see[..., :n, :n] = attention_mask
+        graph.replay()
+        return type("Out", (), {"logits": out[:, :, :n]})
+
+    with torch.inference_mode():
+        for s in SIZES:
+            make(s)
+    model.forward = forward

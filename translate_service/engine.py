@@ -14,7 +14,10 @@ import torch
 import torchaudio
 
 from .languages import LANGS
+from .replay import replay
 
+# Never fetch and run a stranger's GPU code while loading (transformers would, by default).
+os.environ["USE_HUB_KERNELS"] = "NO"
 MODELS = Path(os.environ.get("TRANSLATE_MODELS_DIR", "/models"))
 DEVICE = os.environ.get("TRANSLATE_DEVICE", "cuda")
 MT_FILE = os.environ.get("TRANSLATE_MT_FILE", "Hy-MT3-7B-Q4_K_M.gguf")
@@ -33,12 +36,14 @@ class Engine:
         dtype = torch.float16 if DEVICE == "cuda" else torch.float32
         self.mt = subprocess.Popen(
             [LLAMA, "-m", str(MODELS / "mt" / MT_FILE), "--host", "127.0.0.1", "--port", str(MT_PORT), "-c", "2048",
-             "-np", "1", "-ngl", "99" if DEVICE == "cuda" else "0", "--no-webui"],
+             "-np", "1", "-ngl", "99" if DEVICE == "cuda" else "0", "-fit", "off", "--no-webui"],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         atexit.register(self.mt.kill)
         self.reader = AutoProcessor.from_pretrained(MODELS / "asr")
         self.asr = AutoModelForSpeechSeq2Seq.from_pretrained(MODELS / "asr", dtype=dtype).to(DEVICE).eval()
         self.tts = OmniVoice.from_pretrained(str(MODELS / "tts"), device_map=DEVICE, dtype=dtype)
+        if DEVICE == "cuda":
+            replay(self.tts)
         self.to16 = torchaudio.transforms.Resample(RATE, 16000)
         until = time.monotonic() + 60
         while True:
@@ -59,15 +64,22 @@ class Engine:
         """The words in `audio`, without the ums. With `times`, also each word and when it was said."""
         x = self.reader.apply_transcription_request(self.to16(torch.from_numpy(audio)).numpy(), language="en",
                                                     transcript_mode="clean").to(DEVICE, dtype=self.asr.dtype)
-        out = self.asr.generate(**x, max_new_tokens=200, **({"return_alignment_logits": True} if times else {}))
+        heard = self.asr.model.encoder(x["input_features"], attention_mask=x["attention_mask"], output_hidden_states=times)
+        # The library's generate() gives these same words, and takes four times as long over it (150 ms for a sentence).
+        ids, cache, out = x["decoder_input_ids"], None, []
+        for _ in range(200):
+            step = self.asr(attention_mask=x["attention_mask"], encoder_outputs=heard, decoder_input_ids=ids, cache=cache, use_cache=True)
+            cache, ids = step.cache, step.logits[:, -1:].argmax(-1)
+            if int(ids) == self.asr.config.eos_token_id:
+                break
+            out.append(int(ids))
+        text = self.reader.tokenizer.decode(out, skip_special_tokens=True).strip()
         if not times:
-            return self.reader.decode(out, skip_special_tokens=True)[0].strip()
-        text = self.reader.decode(out.sequences, skip_special_tokens=True)
-        words = self.reader.align_word_timestamps(text, out.alignment_logits, x["attention_mask"], language="en",
-                                                  audio_chunk_index=x["audio_chunk_index"])
-        return text[0].strip(), words[0]["chunks"]
+            return text
+        marks = self.asr.get_alignment_logits(heard, x["input_features"], x["attention_mask"])
+        return text, self.reader.align_word_timestamps(text, marks, x["attention_mask"], language="en")["chunks"]
 
-    def translate(self, text, lang, before=""):
+    def translate(self, text, lang):
         name = LANGS[lang][0]
         ask = (f"Translate the following text into {name}. Note that you should only output the translated result "
                f"without any additional explanation:\n\n{text}")

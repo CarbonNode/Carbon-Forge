@@ -1,6 +1,7 @@
 # Live translation worker (docs/live-translate.md). llama.cpp's own CUDA build needs glibc 2.38, so Ubuntu 24.04; its CUDA
 # libraries are the ones torch already brings.
 FROM ubuntu:24.04
+LABEL app=carbon-forge-translate
 WORKDIR /app
 COPY --from=ghcr.io/astral-sh/uv:0.14.0 /uv /usr/local/bin/uv
 RUN apt-get update && apt-get install -y --no-install-recommends python3 ca-certificates curl ffmpeg libsndfile1 libgomp1 \

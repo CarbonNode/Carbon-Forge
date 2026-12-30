@@ -7,7 +7,7 @@ Two ways a piece of speech is let go:
   tells it and not after it.
 """
 FRAME_MS = 32
-GUESS_MS = 160
+GUESS_MS = 96
 PAUSE_MS = 352
 LEAD_FRAMES = 10          # 0.3 s from before the first loud frame: a soft first consonant
 MIN_SPEECH_MS = 160       # a cough or a key press is shorter

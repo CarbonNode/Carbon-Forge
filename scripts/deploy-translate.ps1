@@ -8,8 +8,8 @@ if ($LASTEXITCODE -ne 0 -or $head -ne $Ref) { throw 'Worker checkout does not ma
 if (& git status --porcelain --untracked-files=no) { throw 'Worker checkout has tracked edits' }
 $envPath = 'C:\Programming\CarbonForge\.env'
 if (!(Test-Path $envPath)) { throw 'Existing Forge environment file is missing' }
-# Weights and voice samples on plain folders beside VoxCPM's, so an image prune never takes them.
-$env:TRANSLATE_MODELS_DIR = 'D:/Forge/translate-models'
+# Voice samples on a plain folder. The weights stay on Docker's own disk: read across the Windows drive (281 MB/s) the
+# first press of Translate took 25 s longer.
 $env:TRANSLATE_VOICES_DIR = 'D:/Forge/translate-voices'
 $composeArgs = @('compose', '--env-file', $envPath, '-f', 'docker-compose.translate.yml')
 & docker @composeArgs build translate
@@ -28,4 +28,6 @@ for ($i=0; $i -lt 20; $i++) {
   Start-Sleep -Seconds 3
 }
 if (!$healthy) { throw 'Translator worker health check failed' }
+# Each build leaves the image before it behind, 10 GB at a time.
+& docker image prune -f --filter 'label=app=carbon-forge-translate' | Out-Null
 Write-Output ('TRANSLATE_DEPLOY_OK ref=' + $Ref + ' ready=' + $health.ready + ' reason=' + $health.reason)
