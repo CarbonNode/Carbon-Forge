@@ -11,7 +11,7 @@ GUESS_MS = 96
 PAUSE_MS = 352
 LEAD_FRAMES = 10          # 0.3 s from before the first loud frame: a soft first consonant
 MIN_SPEECH_MS = 160       # a cough or a key press is shorter
-LOOK_EVERY_MS = 960       # how often a run-on is read for a finished sentence
+LOOK_EVERY_MS = 480       # how often a run-on is read for a finished sentence
 LONG_MS, TOO_LONG_MS = 2500, 7000
 
 

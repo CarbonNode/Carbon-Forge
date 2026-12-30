@@ -68,3 +68,15 @@ def test_only_the_gateways_own_fresh_token_opens_a_line(monkeypatch):
 
 def test_every_language_has_a_name_and_a_voice():
     assert len(LANGS) == 73 and all(name and code for name, code in LANGS.values())
+
+
+def test_a_look_that_finds_his_turn_over_does_not_stop_the_next_one():
+    import asyncio
+    from types import SimpleNamespace
+    from translate_service.server import Line
+
+    async def look(_fn, _audio):
+        return "Hello.", 1
+    line = SimpleNamespace(turns=SimpleNamespace(frames=[]), looking=True, guess=None, run=look, look=None, out=asyncio.Queue())
+    asyncio.run(Line.run_on(line, None))
+    assert line.looking is False and line.out.empty()

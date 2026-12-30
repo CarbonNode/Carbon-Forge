@@ -15,7 +15,8 @@ Carbon Cortex `docs/architecture/popout-live-translate.md`; this page is the wor
 - **Fast:** work starts 96 ms into a pause and is thrown away if he goes on (`turns.py`). A run-on is let go at the end of
   each sentence he has moved past. OmniVoice's passes are recorded once and replayed (`replay.py`), twice as fast.
 - **Measured** on laybackrig, 2026-12-30, with another voice server on the card: hearing 0.13 to 0.28 s, translating 0.2 to
-  0.45 s, speaking 0.37 s, so about a second after he stops. First press 10.5 s with no file in memory. 9.7 GB of graphics
+  0.45 s, speaking 0.37 s, so about a second after he pauses, and 1.7 s after a sentence he runs straight on from (3.0 s when it
+  looked for a finished sentence every 960 ms; every 320 ms is erratic, 1.8 to 2.4 s). First press 10.5 s with no file in memory. 9.7 GB of graphics
   memory while on. `TRANSLATE_STEPS` 16 is 0.12 s faster and garbled 5 of 92 lines; 24 garbled none.
 - **Tried and dropped:** a hand-written recognition loop (same words, 5% faster); Hy-MT3-1.8B (half the time, weaker
   slang; `TRANSLATE_MT_FILE` still takes it); weights on the Windows drive (loading took 30 s, not 10).

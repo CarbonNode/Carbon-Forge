@@ -119,6 +119,7 @@ class Line:
         self.vad = load_silero_vad(onnx=True)
         self.turns, self.rest = Turns(), np.zeros(0, np.float32)
         self.guess = None
+        self.looking = False
         self.out = asyncio.Queue()
         self.recent = []              # (audio, words) of his last lines, until there is enough of them for a sample
         self.voice = None
@@ -188,12 +189,16 @@ class Line:
                 self.guess = None
             elif do == "drop":
                 self.turns.take()
-            elif do == "look":
+            elif do == "look" and not self.looking:      # a slow card must not pile them up in front of his words
+                self.looking = True
                 asyncio.ensure_future(self.run_on(np.concatenate(self.turns.frames)))
 
     async def run_on(self, audio):
-        first = self.turns.frames[0]
-        got = await self.run(self.look, audio)
+        try:
+            first = self.turns.frames[0] if self.turns.frames else None
+            got = await self.run(self.look, audio)
+        finally:
+            self.looking = False
         # He may have paused meanwhile, and all of it is on its way already.
         if got and not self.guess and self.turns.frames and self.turns.frames[0] is first and got[1] < len(self.turns.frames):
             self.out.put_nowait(self.run(self.work, np.concatenate(self.turns.take(got[1])), got[0]))
