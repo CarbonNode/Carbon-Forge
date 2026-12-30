@@ -32,7 +32,7 @@ from .turns import FRAME_MS, Turns, cut
 
 RATE = 24000
 FRAME = RATE * FRAME_MS // 1000
-NEED_MB = int(os.environ.get("TRANSLATE_NEED_MB", "9000"))
+NEED_MB = int(os.environ.get("TRANSLATE_NEED_MB", "10500"))   # 9.7 GB in use, measured
 LINGER_S = int(os.environ.get("TRANSLATE_LINGER_S", "45"))
 VOICES = Path(os.environ.get("TRANSLATE_VOICES_DIR", "/voices"))
 

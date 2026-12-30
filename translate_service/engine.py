@@ -21,7 +21,7 @@ os.environ["USE_HUB_KERNELS"] = "NO"
 MODELS = Path(os.environ.get("TRANSLATE_MODELS_DIR", "/models"))
 DEVICE = os.environ.get("TRANSLATE_DEVICE", "cuda")
 MT_FILE = os.environ.get("TRANSLATE_MT_FILE", "Hy-MT3-7B-Q4_K_M.gguf")
-STEPS = int(os.environ.get("TRANSLATE_STEPS", "16"))
+STEPS = int(os.environ.get("TRANSLATE_STEPS", "24"))   # 16 garbled 5 of 92 lines, 24 none, for 0.12 s more
 LLAMA = os.environ.get("TRANSLATE_LLAMA", "/llama/llama-server")
 RATE = 24000            # his mic in, and the voice out
 MT_PORT = 18080
@@ -64,20 +64,13 @@ class Engine:
         """The words in `audio`, without the ums. With `times`, also each word and when it was said."""
         x = self.reader.apply_transcription_request(self.to16(torch.from_numpy(audio)).numpy(), language="en",
                                                     transcript_mode="clean").to(DEVICE, dtype=self.asr.dtype)
-        heard = self.asr.model.encoder(x["input_features"], attention_mask=x["attention_mask"], output_hidden_states=times)
-        # The library's generate() gives these same words, and takes four times as long over it (150 ms for a sentence).
-        ids, cache, out = x["decoder_input_ids"], None, []
-        for _ in range(200):
-            step = self.asr(attention_mask=x["attention_mask"], encoder_outputs=heard, decoder_input_ids=ids, cache=cache, use_cache=True)
-            cache, ids = step.cache, step.logits[:, -1:].argmax(-1)
-            if int(ids) == self.asr.config.eos_token_id:
-                break
-            out.append(int(ids))
-        text = self.reader.tokenizer.decode(out, skip_special_tokens=True).strip()
+        out = self.asr.generate(**x, max_new_tokens=200, **({"return_alignment_logits": True} if times else {}))
         if not times:
-            return text
-        marks = self.asr.get_alignment_logits(heard, x["input_features"], x["attention_mask"])
-        return text, self.reader.align_word_timestamps(text, marks, x["attention_mask"], language="en")["chunks"]
+            return self.reader.decode(out, skip_special_tokens=True)[0].strip()
+        text = self.reader.decode(out.sequences, skip_special_tokens=True)
+        words = self.reader.align_word_timestamps(text, out.alignment_logits, x["attention_mask"], language="en",
+                                                  audio_chunk_index=x["audio_chunk_index"])
+        return text[0].strip(), words[0]["chunks"]
 
     def translate(self, text, lang):
         name = LANGS[lang][0]

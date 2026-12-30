@@ -1,8 +1,8 @@
-"""OmniVoice without Python's share of the work.
+"""OmniVoice's passes, recorded once and replayed.
 
-A line takes 16 passes over the same 28 layers. On a graphics card each pass is a few milliseconds; launching it from
-Python, inside Docker on Windows, was five times that (0.5 s a line, however short). So each size of input is recorded
-once as a CUDA graph and replayed. The library's own code calls `forward` as before and gets the same numbers.
+A line takes 24 passes over the same 28 layers, and launching each one from Python inside Docker on Windows is half the
+wait: at 16 passes a line took about 450 ms, and 250 ms replayed (laybackrig, 2026-12-30). So each size of input is recorded once as a CUDA
+graph. The library's own code calls `forward` as before; read back by the speech recognizer, both ways score the same.
 """
 import torch
 

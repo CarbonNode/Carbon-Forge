@@ -11,7 +11,7 @@ services:
     environment:
       FORGE_TOKEN: ${FORGE_TOKEN:?The worker checks the gateway's tokens with it}
       TRANSLATE_MT_FILE: ${TRANSLATE_MT_FILE:-Hy-MT3-7B-Q4_K_M.gguf}
-      TRANSLATE_STEPS: ${TRANSLATE_STEPS:-16}
+      TRANSLATE_STEPS: ${TRANSLATE_STEPS:-24}
     volumes:
       - ${TRANSLATE_MODELS_DIR:-translate-models}:/models
       - ${TRANSLATE_VOICES_DIR:-translate-voices}:/voices
