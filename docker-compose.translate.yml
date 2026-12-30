@@ -1,0 +1,30 @@
+# Live translation for Cortex Desktop, on its own: no other Forge container is touched. docs/live-translate.md
+name: carbon-forge-translate
+services:
+  translate:
+    build:
+      context: .
+      dockerfile: Dockerfile.translate
+    image: carbon-forge-translate:latest
+    container_name: carbon-forge-translate
+    ports: ["5128:5128"]
+    environment:
+      FORGE_TOKEN: ${FORGE_TOKEN:?The worker checks the gateway's tokens with it}
+      TRANSLATE_MT_FILE: ${TRANSLATE_MT_FILE:-Hy-MT3-7B-Q4_K_M.gguf}
+      TRANSLATE_STEPS: ${TRANSLATE_STEPS:-16}
+    volumes:
+      - ${TRANSLATE_MODELS_DIR:-translate-models}:/models
+      - ${TRANSLATE_VOICES_DIR:-translate-voices}:/voices
+    gpus: all
+    cpus: 6
+    mem_limit: 12g
+    # It ends itself to give the GPU back (server.py), and this starts the light one again.
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5128/health', timeout=5)"]
+      interval: 60s
+      timeout: 8s
+      start_period: 30s
+volumes:
+  translate-models:
+  translate-voices:

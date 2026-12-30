@@ -1,0 +1,21 @@
+# Live translation worker (docs/live-translate.md). llama.cpp's own CUDA build needs glibc 2.38, so Ubuntu 24.04; its CUDA
+# libraries are the ones torch already brings.
+FROM ubuntu:24.04
+WORKDIR /app
+COPY --from=ghcr.io/astral-sh/uv:0.14.0 /uv /usr/local/bin/uv
+RUN apt-get update && apt-get install -y --no-install-recommends python3 ca-certificates curl ffmpeg libsndfile1 libgomp1 \
+    && rm -rf /var/lib/apt/lists/*
+ENV VIRTUAL_ENV=/venv PATH=/venv/bin:$PATH UV_NO_CACHE=1 PYTHONUNBUFFERED=1
+RUN uv venv -q --python /usr/bin/python3 /venv \
+    && uv pip install -q torch==2.8.0 torchaudio==2.8.0 --index-url https://download.pytorch.org/whl/cu128
+COPY translate_service/requirements.txt /app/requirements.txt
+RUN uv pip install -q -r requirements.txt
+ARG LLAMA=b13837
+ARG LLAMA_SHA=072fcc59cd49a4e43a063fae9c709084b88cae9310e355d640eaeda9e4ed5cd7
+RUN curl -fsSL -o /tmp/l.tgz https://github.com/ggml-org/llama.cpp/releases/download/${LLAMA}/llama-${LLAMA}-bin-ubuntu-cuda-12.8-x64.tar.gz \
+    && echo "${LLAMA_SHA}  /tmp/l.tgz" | sha256sum -c - && mkdir /llama && tar xzf /tmp/l.tgz -C /llama --strip-components=1 && rm /tmp/l.tgz \
+    && printf '%s\n' /llama /venv/lib/python3.12/site-packages/nvidia/*/lib > /etc/ld.so.conf.d/llama.conf && ldconfig
+COPY translate_service/ /app/translate_service/
+ENV HF_HOME=/models/hf HF_HUB_OFFLINE=1 OMP_NUM_THREADS=4
+EXPOSE 5128
+CMD ["uvicorn", "translate_service.server:app", "--host", "0.0.0.0", "--port", "5128", "--workers", "1", "--no-access-log", "--ws-max-size", "1048576"]

@@ -1,0 +1,6 @@
+omnivoice==0.2.1
+transformers==5.27.1
+silero-vad==6.3
+onnxruntime
+fastapi
+uvicorn[standard]

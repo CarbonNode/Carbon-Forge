@@ -31,7 +31,16 @@
       "timeoutMin": 30,
       "run": "powershell -NoProfile -ExecutionPolicy Bypass -Command \"$ErrorActionPreference='Stop'; if (!(Test-Path 'C:\\Programming\\ForgeVoxCPM\\.git')) { git clone https://github.com/CarbonNode/Carbon-Forge.git C:\\Programming\\ForgeVoxCPM; if ($LASTEXITCODE) { exit $LASTEXITCODE } }; Set-Location C:\\Programming\\ForgeVoxCPM; git fetch origin main; if ($LASTEXITCODE) { exit $LASTEXITCODE }; git checkout --detach {ref}; if ($LASTEXITCODE) { exit $LASTEXITCODE }; & .\\scripts\\deploy-voxcpm.ps1 -Ref {ref}\"",
       "how": "Build the pinned VoxCPM2 worker in its own checkout on laybackrig, download public weights without model loading, start only carbon-forge-voxcpm, and require health. Does not edit the old GPU checkout or restart Chatterbox, CHIM or the orchestrator. GPU generation is a separate smoke test and refuses a busy GPU."
+    },
+    "prod-translate": {
+      "kind": "script",
+      "box": "laybackrig",
+      "cwd": "C:\\Programming\\ForgeTranslate",
+      "tier": "prod",
+      "timeoutMin": 40,
+      "run": "powershell -NoProfile -ExecutionPolicy Bypass -Command \"$ErrorActionPreference='Stop'; if (!(Test-Path 'C:\\Programming\\ForgeTranslate\\.git')) { git clone https://github.com/CarbonNode/Carbon-Forge.git C:\\Programming\\ForgeTranslate; if ($LASTEXITCODE) { exit $LASTEXITCODE } }; Set-Location C:\\Programming\\ForgeTranslate; git fetch origin main; if ($LASTEXITCODE) { exit $LASTEXITCODE }; git checkout --detach {ref}; if ($LASTEXITCODE) { exit $LASTEXITCODE }; & .\\scripts\\deploy-translate.ps1 -Ref {ref}\"",
+      "how": "Build the live translation worker in its own checkout on laybackrig, download its public weights without loading them, start only carbon-forge-translate, and require health. No other container is restarted. It uses no GPU until somebody turns Translate on in Cortex Desktop."
     }
   },
-  "notes": "The prod environment updates the orchestrator. prod-voxcpm deploys the isolated VoxCPM2 worker. Verify a real speech clip separately; worker health is not generation proof."
+  "notes": "The prod environment updates the orchestrator. prod-voxcpm deploys the isolated VoxCPM2 worker. Verify a real speech clip separately; worker health is not generation proof. prod-translate deploys the live translation worker (docs/live-translate.md)."
 }
