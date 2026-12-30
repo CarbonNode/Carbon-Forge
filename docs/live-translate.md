@@ -17,8 +17,8 @@ Carbon Cortex `docs/architecture/popout-live-translate.md`; this page is the wor
 - **Measured** on laybackrig, 2026-12-30, with another voice server on the card: hearing 0.13 to 0.28 s, translating 0.2 to
   0.45 s, speaking 0.37 s, so about a second after he stops. First press 10.5 s with no file in memory. 9.7 GB of graphics
   memory while on. `TRANSLATE_STEPS` 16 is 0.12 s faster and garbled 5 of 92 lines; 24 garbled none.
-- **Tried and dropped:** a hand-written recognition loop (same words, 5% faster); Hy-MT3-1.8B (half the time, plainly worse
-  slang; `TRANSLATE_MT_FILE` still takes it); weights on the Windows drive (first press 25 s longer).
+- **Tried and dropped:** a hand-written recognition loop (same words, 5% faster); Hy-MT3-1.8B (half the time, weaker
+  slang; `TRANSLATE_MT_FILE` still takes it); weights on the Windows drive (loading took 30 s, not 10).
 - **Who may use it:** a token the Cortex gateway signs with `FORGE_TOKEN`. One person at a time.
 - **Voice samples:** the last good sample per person, `D:\Forge\translate-voices\<user id>.pt`. It never leaves that PC.
 

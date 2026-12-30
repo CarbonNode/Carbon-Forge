@@ -9,7 +9,7 @@ if (& git status --porcelain --untracked-files=no) { throw 'Worker checkout has 
 $envPath = 'C:\Programming\CarbonForge\.env'
 if (!(Test-Path $envPath)) { throw 'Existing Forge environment file is missing' }
 # Voice samples on a plain folder. The weights stay on Docker's own disk: read across the Windows drive (281 MB/s) the
-# first press of Translate took 25 s longer.
+# first press of Translate took 30 s, not 10.
 $env:TRANSLATE_VOICES_DIR = 'D:/Forge/translate-voices'
 $composeArgs = @('compose', '--env-file', $envPath, '-f', 'docker-compose.translate.yml')
 & docker @composeArgs build translate
