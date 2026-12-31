@@ -83,5 +83,8 @@ def test_a_look_that_finds_his_turn_over_does_not_stop_the_next_one():
 
 
 def test_linger_and_live_lang_switch_protocol():
+    from translate_service.languages import ACCENTS
     assert server.LINGER_S >= 300
     assert "sv" in LANGS and "xx" not in LANGS
+    assert ACCENTS[""] is None and ACCENTS["native"] == "male" and ACCENTS["british"] == "male, british accent"
+    assert PAUSE_MS <= 288

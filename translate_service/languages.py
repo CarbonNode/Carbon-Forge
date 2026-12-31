@@ -20,3 +20,20 @@ LANGS = {
     "te": ("Telugu", "te"), "th": ("Thai", "th"), "tr": ("Turkish", "tr"), "uk": ("Ukrainian", "uk"),
     "ur": ("Urdu", "ur"), "uz": ("Uzbek", "uz"), "vi": ("Vietnamese", "vi"),
 }
+
+# OmniVoice built-in voice-design accents (_INSTRUCT_VALID_EN). "" = clone his own voice; "native" = native accent for the
+# target language without English reference bleed; named accents = OmniVoice voice design ("male, <accent> accent").
+ACCENTS = {
+    "": None,
+    "native": "male",
+    "british": "male, british accent",
+    "australian": "male, australian accent",
+    "russian": "male, russian accent",
+    "indian": "male, indian accent",
+    "japanese": "male, japanese accent",
+    "korean": "male, korean accent",
+    "chinese": "male, chinese accent",
+    "portuguese": "male, portuguese accent",
+    "canadian": "male, canadian accent",
+    "american": "male, american accent",
+}

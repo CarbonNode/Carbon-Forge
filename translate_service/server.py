@@ -27,7 +27,7 @@ import time
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 import numpy as np
 
-from .languages import LANGS
+from .languages import ACCENTS, LANGS
 from .turns import FRAME_MS, Turns, cut
 
 RATE = 24000
@@ -125,10 +125,11 @@ async def ready_engine():
 class Line:
     """One person speaking. Audio comes in on the event loop; the models take their turns on the one GPU thread."""
 
-    def __init__(self, ws, who, lang, eng):
+    def __init__(self, ws, who, lang, eng, accent=""):
         from silero_vad import load_silero_vad
         import torch
         self.ws, self.who, self.lang, self.eng, self.torch = ws, who, lang, eng, torch
+        self.accent = accent if accent in ACCENTS else ""
         self.vad = load_silero_vad(onnx=True)
         self.turns, self.rest = Turns(), np.zeros(0, np.float32)
         self.guess = None
@@ -136,27 +137,38 @@ class Line:
         self.out = asyncio.Queue()
         self.recent = []              # (audio, words) of his last lines, until there is enough of them for a sample
         self.voice = None
+        self.voice_at = 0.0
+        kept = VOICES / f"{self.who}.pt"
+        if kept.is_file():
+            try:
+                from omnivoice import VoiceClonePrompt
+                self.voice = VoiceClonePrompt.load(str(kept))
+                self.voice_at = time.monotonic()
+            except Exception:
+                self.voice = None
 
     def run(self, fn, *a):
         return asyncio.get_running_loop().run_in_executor(gpu, fn, *a)
 
     # ── on the GPU thread ──
     def sample(self, audio, text):
-        """The voice to speak with: this very line when it is long enough, so his tone comes too; else his last lines
-        together; else the sample kept from last time."""
+        """Reuse the cached voice prompt immediately (0 ms on the critical path); only encode synchronously when none exists yet."""
+        if self.voice is not None:
+            return self.voice
         if len(audio) >= self.eng.VOICE_MIN_S * RATE:
-            self.voice = self.eng.voice(audio[-int(self.eng.VOICE_MAX_S * RATE):], text) if len(audio) <= self.eng.VOICE_MAX_S * RATE else self.voice
-            if self.voice and len(audio) >= 5 * RATE:
+            self.voice = self.eng.voice(audio[-int(self.eng.VOICE_MAX_S * RATE):], text)
+            self.voice_at = time.monotonic()
+            if len(audio) >= 5 * RATE:
                 self.keep_voice()
-        elif self.voice is None:
-            kept = VOICES / f"{self.who}.pt"
-            if kept.is_file():
-                from omnivoice import VoiceClonePrompt
-                self.voice = VoiceClonePrompt.load(str(kept))
-        if self.voice is None:
-            self.recent.append((audio, text))
-            return self.eng.voice(np.concatenate([a for a, _ in self.recent]), " ".join(t for _, t in self.recent))
-        return self.voice
+            return self.voice
+        self.recent.append((audio, text))
+        prompt = self.eng.voice(np.concatenate([a for a, _ in self.recent]), " ".join(t for _, t in self.recent))
+        if sum(len(a) for a, _ in self.recent) >= self.eng.VOICE_MIN_S * RATE:
+            self.voice = prompt
+            self.voice_at = time.monotonic()
+            self.keep_voice()
+            self.recent.clear()
+        return prompt
 
     def keep_voice(self):
         VOICES.mkdir(parents=True, exist_ok=True)
@@ -164,14 +176,18 @@ class Line:
 
     def work(self, audio, text=None, off=None):
         """`off` is set when he went on talking after all: the rest of a guess would only be in the way."""
-        lang = self.lang
+        lang, accent = self.lang, self.accent
         text = text if text is not None else self.eng.hear(audio)
         if not re.search(r"\w", text) or (off and off.is_set()):
             return None
-        said = self.eng.translate(text, lang)
+        # Skip Hy-MT3 completely when outputting English (e.g. English with an accent): saves 200-450 ms.
+        said = text if lang == "en" else self.eng.translate(text, lang)
         if off and off.is_set():
             return None
-        return text, said, self.eng.speak(said, lang, self.sample(audio, text))
+        instruct = ACCENTS.get(accent)
+        if instruct is not None:
+            return text, said, self.eng.speak(said, lang, voice=None, instruct=instruct)
+        return text, said, self.eng.speak(said, lang, voice=self.sample(audio, text))
 
     def look(self, audio):
         """A run-on: what he has finished saying of it, as (text, frames), or None."""
@@ -274,6 +290,9 @@ async def translate(ws: WebSocket, access_token: str = ""):
                 if isinstance(m, dict) and m.get("ev") == "lang" and m.get("lang") in LANGS:
                     mine.lang = m["lang"]
                     await ws.send_json({"ev": "lang", "lang": mine.lang})
+                elif isinstance(m, dict) and m.get("ev") == "accent" and m.get("accent") in ACCENTS:
+                    mine.accent = m["accent"]
+                    await ws.send_json({"ev": "accent", "accent": mine.accent})
     except (WebSocketDisconnect, RuntimeError, KeyError) as e:
         if not isinstance(e, WebSocketDisconnect):
             print(f"line closed: {type(e).__name__}: {e}", flush=True)

@@ -8,11 +8,11 @@ Two ways a piece of speech is let go:
 """
 FRAME_MS = 32
 GUESS_MS = 96
-PAUSE_MS = 352
+PAUSE_MS = 288            # 288 ms silence commits the guessed utterance (was 352 ms)
 LEAD_FRAMES = 10          # 0.3 s from before the first loud frame: a soft first consonant
 MIN_SPEECH_MS = 160       # a cough or a key press is shorter
-LOOK_EVERY_MS = 480       # how often a run-on is read for a finished sentence
-LONG_MS, TOO_LONG_MS = 2500, 7000
+LOOK_EVERY_MS = 384       # how often a run-on is read for a finished sentence
+LONG_MS, TOO_LONG_MS = 1800, 6000
 
 
 class Turns:

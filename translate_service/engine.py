@@ -41,6 +41,8 @@ class Engine:
         atexit.register(self.mt.kill)
         self.reader = AutoProcessor.from_pretrained(MODELS / "asr")
         self.asr = AutoModelForSpeechSeq2Seq.from_pretrained(MODELS / "asr", dtype=dtype).to(DEVICE).eval()
+        if getattr(self.asr, "generation_config", None) is not None:
+            self.asr.generation_config.max_length = None
         self.tts = OmniVoice.from_pretrained(str(MODELS / "tts"), device_map=DEVICE, dtype=dtype)
         if DEVICE == "cuda":
             replay(self.tts)
@@ -90,6 +92,7 @@ class Engine:
         return self.tts.create_voice_clone_prompt((torch.from_numpy(audio), RATE), text)
 
     @torch.inference_mode()
-    def speak(self, text, lang, voice):
-        return self.tts.generate(text=text, language=LANGS[lang][1], voice_clone_prompt=voice, num_step=STEPS,
-                                 pad_duration=0.0)[0].astype(np.float32)
+    def speak(self, text, lang, voice=None, instruct=None):
+        kw = {"voice_clone_prompt": voice} if voice is not None else {"instruct": instruct}
+        return self.tts.generate(text=text, language=LANGS[lang][1], num_step=STEPS,
+                                 pad_duration=0.0, **kw)[0].astype(np.float32)
