@@ -80,3 +80,8 @@ def test_a_look_that_finds_his_turn_over_does_not_stop_the_next_one():
     line = SimpleNamespace(turns=SimpleNamespace(frames=[]), looking=True, guess=None, run=look, look=None, out=asyncio.Queue())
     asyncio.run(Line.run_on(line, None))
     assert line.looking is False and line.out.empty()
+
+
+def test_linger_and_live_lang_switch_protocol():
+    assert server.LINGER_S >= 300
+    assert "sv" in LANGS and "xx" not in LANGS

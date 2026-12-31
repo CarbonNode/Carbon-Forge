@@ -7,9 +7,10 @@ graph. The library's own code calls `forward` as before; read back by the speech
 import torch
 
 SIZES = (192, 256, 320, 384, 512, 704)
+EAGER = (192, 256)
 
 
-def replay(model):
+def replay(model, eager=EAGER):
     plain, pads, made, pool = model.forward, model.config.audio_mask_id, {}, None
     model.llm.config.use_cache = False
 
@@ -44,6 +45,6 @@ def replay(model):
         return type("Out", (), {"logits": out[:, :, :n]})
 
     with torch.inference_mode():
-        for s in SIZES:
+        for s in eager:
             make(s)
     model.forward = forward

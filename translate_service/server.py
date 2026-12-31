@@ -6,8 +6,8 @@ them; LINGER_S after the last line closes the process exits, which is the one su
 memory, and Docker starts the light one again.
 
 A line: `GET /translate?access_token=<token>` (the Cortex gateway mints it: src/assistant/translate.ts).
-In:  binary, 16-bit mono 24 kHz, any size.
-Out: {"ev":"loading"} · {"ev":"live"} · {"ev":"heard","text"} · {"ev":"said","text"} · {"ev":"trouble","why"}, and
+In:  binary, 16-bit mono 24 kHz, any size; or JSON {"ev":"lang","lang":"<code>"} to switch language live.
+Out: {"ev":"loading"} · {"ev":"live"} · {"ev":"lang","lang"} · {"ev":"heard","text"} · {"ev":"said","text"} · {"ev":"trouble","why"}, and
      binary 16-bit mono 24 kHz, in order, to play one after the other.
 """
 import asyncio
@@ -33,12 +33,25 @@ from .turns import FRAME_MS, Turns, cut
 RATE = 24000
 FRAME = RATE * FRAME_MS // 1000
 NEED_MB = int(os.environ.get("TRANSLATE_NEED_MB", "10500"))   # 9.7 GB in use, measured
-LINGER_S = int(os.environ.get("TRANSLATE_LINGER_S", "45"))
+LINGER_S = int(os.environ.get("TRANSLATE_LINGER_S", "300"))
 VOICES = Path(os.environ.get("TRANSLATE_VOICES_DIR", "/voices"))
+
+
+def _preimport():
+    """Import heavy ML modules on CPU at container boot (0 MB GPU VRAM) to save 4-6 s on first press."""
+    try:
+        import torch  # noqa: F401
+        import torchaudio  # noqa: F401
+        from transformers import AutoModelForSpeechSeq2Seq, AutoProcessor  # noqa: F401
+        from omnivoice import OmniVoice, VoiceClonePrompt  # noqa: F401
+        from silero_vad import load_silero_vad  # noqa: F401
+    except Exception as e:
+        print(f"preimport skipped: {type(e).__name__}: {e}", flush=True)
 
 
 @asynccontextmanager
 async def give_back(_app):
+    gpu.submit(_preimport)
     async def watch():
         while True:
             await asyncio.sleep(5)
@@ -151,13 +164,14 @@ class Line:
 
     def work(self, audio, text=None, off=None):
         """`off` is set when he went on talking after all: the rest of a guess would only be in the way."""
+        lang = self.lang
         text = text if text is not None else self.eng.hear(audio)
         if not re.search(r"\w", text) or (off and off.is_set()):
             return None
-        said = self.eng.translate(text, self.lang)
+        said = self.eng.translate(text, lang)
         if off and off.is_set():
             return None
-        return text, said, self.eng.speak(said, self.lang, self.sample(audio, text))
+        return text, said, self.eng.speak(said, lang, self.sample(audio, text))
 
     def look(self, audio):
         """A run-on: what he has finished saying of it, as (text, frames), or None."""
@@ -247,7 +261,19 @@ async def translate(ws: WebSocket, access_token: str = ""):
         talk = asyncio.create_task(mine.speak())
         await ws.send_json({"ev": "live"})
         while True:
-            await mine.feed(await ws.receive_bytes())
+            msg = await ws.receive()
+            if msg["type"] == "websocket.disconnect":
+                raise WebSocketDisconnect(msg.get("code", 1000))
+            if msg.get("bytes") is not None:
+                await mine.feed(msg["bytes"])
+            elif msg.get("text"):
+                try:
+                    m = json.loads(msg["text"])
+                except ValueError:
+                    continue
+                if isinstance(m, dict) and m.get("ev") == "lang" and m.get("lang") in LANGS:
+                    mine.lang = m["lang"]
+                    await ws.send_json({"ev": "lang", "lang": mine.lang})
     except (WebSocketDisconnect, RuntimeError, KeyError) as e:
         if not isinstance(e, WebSocketDisconnect):
             print(f"line closed: {type(e).__name__}: {e}", flush=True)
