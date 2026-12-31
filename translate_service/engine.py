@@ -21,6 +21,7 @@ os.environ["USE_HUB_KERNELS"] = "NO"
 MODELS = Path(os.environ.get("TRANSLATE_MODELS_DIR", "/models"))
 DEVICE = os.environ.get("TRANSLATE_DEVICE", "cuda")
 MT_FILE = os.environ.get("TRANSLATE_MT_FILE", "Hy-MT3-7B-Q4_K_M.gguf")
+MT_SMALL_FILE = os.environ.get("TRANSLATE_MT_SMALL_FILE", "Hy-MT3-1.8B-Q8_0.gguf")
 STEPS = int(os.environ.get("TRANSLATE_STEPS", "24"))   # 16 garbled 5 of 92 lines, 24 none, for 0.12 s more
 LLAMA = os.environ.get("TRANSLATE_LLAMA", "/llama/llama-server")
 RATE = 24000            # his mic in, and the voice out
@@ -30,14 +31,19 @@ MT_PORT = 18080
 class Engine:
     VOICE_MIN_S, VOICE_MAX_S = 3.0, 10.0     # OmniVoice's own advice for a sample
 
-    def __init__(self):
+    def __init__(self, mt_file=None, mt_ngl=None, mt_mode="full-gpu"):
         from omnivoice import OmniVoice
         from transformers import AutoModelForSpeechSeq2Seq, AutoProcessor
         dtype = torch.float16 if DEVICE == "cuda" else torch.float32
-        self.mt = subprocess.Popen(
-            [LLAMA, "-m", str(MODELS / "mt" / MT_FILE), "--host", "127.0.0.1", "--port", str(MT_PORT), "-c", "2048",
-             "-np", "1", "-ngl", "99" if DEVICE == "cuda" else "0", "-fit", "off", "--no-webui"],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        mt_file = mt_file or MT_FILE
+        ngl = (99 if DEVICE == "cuda" else 0) if mt_ngl is None else mt_ngl
+        self.mt_file, self.mt_ngl, self.mt_mode = mt_file, ngl, mt_mode
+        print(f"translate engine: mode={mt_mode} mt={mt_file} ngl={ngl}", flush=True)
+        cmd = [LLAMA, "-m", str(MODELS / "mt" / mt_file), "--host", "127.0.0.1", "--port", str(MT_PORT), "-c", "2048",
+               "-np", "1", "-ngl", str(ngl), "-fit", "off", "--no-webui"]
+        if ngl == 0:
+            cmd.extend(["-t", str(os.cpu_count() or 4)])
+        self.mt = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         atexit.register(self.mt.kill)
         self.reader = AutoProcessor.from_pretrained(MODELS / "asr")
         self.asr = AutoModelForSpeechSeq2Seq.from_pretrained(MODELS / "asr", dtype=dtype).to(DEVICE).eval()

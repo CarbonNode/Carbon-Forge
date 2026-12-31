@@ -32,9 +32,28 @@ from .turns import FRAME_MS, Turns, cut
 
 RATE = 24000
 FRAME = RATE * FRAME_MS // 1000
-NEED_MB = int(os.environ.get("TRANSLATE_NEED_MB", "10500"))   # 9.7 GB in use, measured
+MODELS = Path(os.environ.get("TRANSLATE_MODELS_DIR", "/models"))
+DEVICE = os.environ.get("TRANSLATE_DEVICE", "cuda")
+MT_FILE = os.environ.get("TRANSLATE_MT_FILE", "Hy-MT3-7B-Q4_K_M.gguf")
+MT_SMALL_FILE = os.environ.get("TRANSLATE_MT_SMALL_FILE", "Hy-MT3-1.8B-Q8_0.gguf")
+NEED_MB = int(os.environ.get("TRANSLATE_NEED_MB", "10500"))                   # 9.7 GB full 7B mode
+NEED_COMPACT_GPU_MB = int(os.environ.get("TRANSLATE_NEED_COMPACT_GPU_MB", "7500"))  # ~6.5 GB 1.8B GPU mode
+NEED_MIN_MB = int(os.environ.get("TRANSLATE_NEED_MIN_MB", "5500"))            # ~4.7 GB 1.8B CPU mode
 LINGER_S = int(os.environ.get("TRANSLATE_LINGER_S", "300"))
 VOICES = Path(os.environ.get("TRANSLATE_VOICES_DIR", "/voices"))
+
+
+def pick_mt_plan(free_mb, has_small=True, device=DEVICE):
+    """Choose the best MT model + GPU offload that fits free VRAM without starving a running game."""
+    if device != "cuda":
+        return MT_FILE, 0, "cpu"
+    if free_mb is None or free_mb >= NEED_MB:
+        return MT_FILE, 99, "full-gpu"
+    if has_small and free_mb >= NEED_COMPACT_GPU_MB:
+        return MT_SMALL_FILE, 99, "compact-gpu"
+    if has_small:
+        return MT_SMALL_FILE, 0, "compact-cpu"
+    return MT_FILE, 0, "cpu-mt"
 
 
 def _preimport():
@@ -85,24 +104,45 @@ def open_token(token):
     return None
 
 
-def no_room():
-    """Why this GPU cannot take the models now, in words for the person, or None."""
+def gpu_mem():
+    """Return (free_mb, total_mb) on GPU 0, or None if nvidia-smi fails."""
     try:
         r = subprocess.run(["nvidia-smi", "--query-gpu=memory.free,memory.total", "--format=csv,noheader,nounits", "--id=0"],
                            capture_output=True, text=True, timeout=5, check=True)
         free, total = (int(v) for v in r.stdout.split(","))
+        return free, total
     except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+
+
+def no_room():
+    """Why this GPU cannot take the models now, in words for the person, or None."""
+    mem = gpu_mem()
+    if mem is None:
         return "its graphics card could not be checked"
-    if free < NEED_MB:
-        return f"its graphics card is in use ({(total - free) / 1024:.0f} of {total / 1024:.0f} GB taken, translating needs {NEED_MB / 1024:.0f})"
+    free, total = mem
+    if free < NEED_MIN_MB:
+        return f"its graphics card is in use ({(total - free) / 1024:.0f} of {total / 1024:.0f} GB taken, translating needs {NEED_MIN_MB / 1024:.1f})"
     return None
 
 
 @app.get("/health")
 async def health():
-    why = None if engine or loading else await asyncio.to_thread(no_room)
+    mem = None if engine or loading else await asyncio.to_thread(gpu_mem)
+    if engine or loading:
+        why = None
+    elif mem is None:
+        why = "its graphics card could not be checked"
+    elif mem[0] < NEED_MIN_MB:
+        free, total = mem
+        why = f"its graphics card is in use ({(total - free) / 1024:.0f} of {total / 1024:.0f} GB taken, translating needs {NEED_MIN_MB / 1024:.1f})"
+    else:
+        why = None
+    mode = getattr(engine, "mt_mode", None)
+    if mode is None and mem is not None and why is None:
+        _, _, mode = pick_mt_plan(mem[0], has_small=(MODELS / "mt" / MT_SMALL_FILE).is_file())
     return {"ok": True, "ready": why is None, "reason": why, "loaded": engine is not None, "in_use": line is not None,
-            "languages": list(LANGS)}
+            "mode": mode, "languages": list(LANGS)}
 
 
 async def ready_engine():
@@ -112,7 +152,9 @@ async def ready_engine():
     if not loading:
         def load():
             from .engine import Engine
-            return Engine()
+            mem = gpu_mem()
+            mt_file, ngl, mode = pick_mt_plan(mem[0] if mem else None, has_small=(MODELS / "mt" / MT_SMALL_FILE).is_file())
+            return Engine(mt_file=mt_file, mt_ngl=ngl, mt_mode=mode)
         loading = asyncio.get_running_loop().run_in_executor(gpu, load)
     try:
         engine = await asyncio.shield(loading)

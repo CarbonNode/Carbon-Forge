@@ -20,6 +20,7 @@ Carbon Cortex `docs/architecture/popout-live-translate.md`; this page is the wor
   memory while on. `TRANSLATE_STEPS` 16 is 0.12 s faster and garbled 5 of 92 lines; 24 garbled none.
 - **Tried and dropped:** a hand-written recognition loop (same words, 5% faster); Hy-MT3-1.8B (half the time, weaker
   slang; `TRANSLATE_MT_FILE` still takes it); weights on the Windows drive (loading took 30 s, not 10).
+- **Shared-GPU auto-fit:** `download.py` pins both `Hy-MT3-7B-Q4_K_M.gguf` and `Hy-MT3-1.8B-Q8_0.gguf`. When laybackrig's 4090 has ≥10.5 GB free, it runs `Hy-MT3-7B` on GPU (`full-gpu`, ~9.7 GB). When a game test shares the card (7.5–10.5 GB free), it automatically switches to `Hy-MT3-1.8B` on GPU (`compact-gpu`, ~6.6 GB, faster MT), and down to 5.5–7.5 GB free it keeps `ASR + TTS` on GPU (~4.7 GB) with `Hy-MT3-1.8B` on CPU (`compact-cpu`).
 - **Who may use it:** a token the Cortex gateway signs with `FORGE_TOKEN`. One person at a time.
 - **Voice samples:** the last good sample per person, `D:\Forge\translate-voices\<user id>.pt`. It never leaves that PC.
 

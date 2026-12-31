@@ -88,3 +88,14 @@ def test_linger_and_live_lang_switch_protocol():
     assert "sv" in LANGS and "xx" not in LANGS
     assert ACCENTS[""] is None and ACCENTS["native"] == "male" and ACCENTS["british"] == "male, british accent"
     assert PAUSE_MS <= 288
+
+
+def test_adaptive_vram_plan_fits_shared_gpu(monkeypatch):
+    assert server.pick_mt_plan(14000, has_small=True, device="cuda") == (server.MT_FILE, 99, "full-gpu")
+    assert server.pick_mt_plan(8000, has_small=True, device="cuda") == (server.MT_SMALL_FILE, 99, "compact-gpu")
+    assert server.pick_mt_plan(6000, has_small=True, device="cuda") == (server.MT_SMALL_FILE, 0, "compact-cpu")
+    assert server.pick_mt_plan(6000, has_small=False, device="cuda") == (server.MT_FILE, 0, "cpu-mt")
+    monkeypatch.setattr(server, "gpu_mem", lambda: (8000, 24564))
+    assert server.no_room() is None
+    monkeypatch.setattr(server, "gpu_mem", lambda: (4000, 24564))
+    assert server.no_room() is not None
